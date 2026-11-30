@@ -162,10 +162,7 @@ class LLMClient:
                             f"Request failed after {attempt} attempts"
                         ) from err
 
-                    base_delay = (
-                        self.settings.llm_backoff_base_s
-                        * (2 ** (attempt - 1))
-                    )
+                    base_delay = self.settings.llm_backoff_base_s * (2 ** (attempt - 1))
 
                     jitter = random.uniform(0, base_delay * 0.25)
                     delay = base_delay + jitter
@@ -173,9 +170,7 @@ class LLMClient:
                     self.sleep(delay)
 
                 except APIStatusError as err:
-                    raise LLMError(
-                        f"Provider returned HTTP {err.status_code}: {err}"
-                    ) from err
+                    raise LLMError(f"Provider returned HTTP {err.status_code}: {err}") from err
 
             latency_ms = (time.perf_counter() - start) * 1000
 

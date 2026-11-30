@@ -23,6 +23,7 @@ What to build:
 Things to think about: should you keep one connection open or open one per call? What happens
 if two processes write at the same time? Write your answer in LEARNINGS.md.
 """
+
 import sqlite3
 import time
 from pathlib import Path
@@ -63,29 +64,35 @@ class CallLog:
         ok: bool,
         error: str | None = None,
     ) -> None:
-        self.connection.execute("""
+        self.connection.execute(
+            """
             INSERT INTO llm_calls (
                 ts, provider, model, input_tokens, output_tokens, latency_ms, attempts, ok, error
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            time.time(),
-            provider,
-            model,
-            input_tokens,
-            output_tokens,
-            latency_ms,
-            attempts,
-            int(ok),
-            error
-        ))
+        """,
+            (
+                time.time(),
+                provider,
+                model,
+                input_tokens,
+                output_tokens,
+                latency_ms,
+                attempts,
+                int(ok),
+                error,
+            ),
+        )
         self.connection.commit()
 
     def recent(self, limit: int = 20) -> list[dict[str, Any]]:
         self.connection.row_factory = sqlite3.Row
 
-        cursor = self.connection.execute("""
+        cursor = self.connection.execute(
+            """
             SELECT * FROM llm_calls ORDER BY ts DESC LIMIT ?
-        """, (limit,))
+        """,
+            (limit,),
+        )
 
         rows = [dict(row) for row in cursor]
 

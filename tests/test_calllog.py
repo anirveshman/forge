@@ -1,6 +1,5 @@
 """The specification for CallLog. Remove the skip line below when you start on it."""
 
-
 from forge.llm.calllog import CallLog
 
 
