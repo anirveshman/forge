@@ -78,6 +78,21 @@ def test_passes_sampling_parameters_only_when_given(settings):
     assert "max_tokens" not in without_params
 
 
+@pytest.mark.skip(reason="Day 2: remove this line, then add `response_format` to complete()")
+def test_passes_response_format_only_when_given(settings):
+    """Day 2. Structured output: pass the caller's response_format through unchanged."""
+    net = FakeNetwork(
+        [httpx.Response(200, json=chat_response()), httpx.Response(200, json=chat_response())]
+    )
+    client = make_client(settings, net)
+    client.complete(MESSAGES, "ollama/qwen2.5:3b", response_format={"type": "json_object"})
+    client.complete(MESSAGES, "ollama/qwen2.5:3b")
+
+    with_format, without_format = (json.loads(r.content) for r in net.requests)
+    assert with_format["response_format"] == {"type": "json_object"}
+    assert "response_format" not in without_format
+
+
 # --- 2. Configuration errors fail fast -------------------------------------------------------
 
 
