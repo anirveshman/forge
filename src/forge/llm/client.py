@@ -44,14 +44,29 @@ Stretch goals once the tests pass (no tests for these; try them on real models):
 - Respect a `Retry-After` header on 429s when the provider sends one.
 """
 
+import random
 import time
 from collections.abc import Callable
 
 import httpx
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 
 from forge.config import Settings, get_settings
 from forge.llm.calllog import CallLog
-from forge.llm.types import Completion
+from forge.llm.providers import get_providers, parse_model_ref
+from forge.llm.types import (
+    Completion,
+    LLMError,
+    LLMRetryExhaustedError,
+    ProviderNotConfiguredError,
+)
 
 Message = dict[str, str]
 
@@ -66,7 +81,36 @@ class LLMClient:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.settings = settings or get_settings()
-        raise NotImplementedError("Day 1: build the client (see the module docstring)")
+        self.providers = get_providers(self.settings)
+
+        self.http_client = http_client or httpx.Client()
+        self.sleep = sleep
+
+        self.call_log = call_log or CallLog(self.settings.llm_log_path)
+
+        self._clients: dict[str, OpenAI] = {}
+
+    def _get_client(self, provider_name: str) -> OpenAI:
+        provider = self.providers.get(provider_name)
+
+        if provider is None:
+            raise LLMError(f"Unknown provider: {provider_name}")
+
+        if provider.needs_key and not provider.api_key:
+            raise ProviderNotConfiguredError(
+                f"API key for provider '{provider_name}' is not configured"
+            )
+
+        if provider_name not in self._clients:
+            self._clients[provider_name] = OpenAI(
+                base_url=provider.base_url,
+                api_key=provider.api_key,
+                timeout=self.settings.llm_timeout_s,
+                http_client=self.http_client,
+                max_retries=0,
+            )
+
+        return self._clients[provider_name]
 
     def complete(
         self,
@@ -77,4 +121,98 @@ class LLMClient:
         max_tokens: int | None = None,
     ) -> Completion:
         """Send a chat to `model` ("provider/model-name") and return the finished reply."""
-        raise NotImplementedError("Day 1: implement complete()")
+
+        provider_name, model_name = parse_model_ref(model)
+        client = self._get_client(provider_name)
+
+        params = {}
+
+        if temperature is not None:
+            params["temperature"] = temperature
+
+        if max_tokens is not None:
+            params["max_tokens"] = max_tokens
+
+        start = time.perf_counter()
+
+        attempts = 0
+        input_tokens = 0
+        output_tokens = 0
+
+        try:
+            for attempt in range(1, self.settings.llm_max_retries + 2):
+                attempts = attempt
+
+                try:
+                    response = client.chat.completions.create(
+                        model=model_name,
+                        messages=messages,
+                        **params,
+                    )
+                    break
+
+                except (
+                    RateLimitError,
+                    InternalServerError,
+                    APITimeoutError,
+                    APIConnectionError,
+                ) as err:
+                    if attempt > self.settings.llm_max_retries:
+                        raise LLMRetryExhaustedError(
+                            f"Request failed after {attempt} attempts"
+                        ) from err
+
+                    base_delay = self.settings.llm_backoff_base_s * (2 ** (attempt - 1))
+
+                    jitter = random.uniform(0, base_delay * 0.25)
+                    delay = base_delay + jitter
+
+                    self.sleep(delay)
+
+                except APIStatusError as err:
+                    raise LLMError(f"Provider returned HTTP {err.status_code}: {err}") from err
+
+            latency_ms = (time.perf_counter() - start) * 1000
+
+            input_tokens = response.usage.prompt_tokens
+            output_tokens = response.usage.completion_tokens
+
+            completion = Completion(
+                text=response.choices[0].message.content or "",
+                provider=provider_name,
+                model=model_name,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                latency_ms=latency_ms,
+                attempts=attempts,
+                finish_reason=response.choices[0].finish_reason,
+            )
+
+            self.call_log.record(
+                provider=provider_name,
+                model=model_name,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                latency_ms=latency_ms,
+                attempts=attempts,
+                ok=True,
+                error=None,
+            )
+
+            return completion
+
+        except Exception as err:
+            latency_ms = (time.perf_counter() - start) * 1000
+
+            self.call_log.record(
+                provider=provider_name,
+                model=model_name,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                latency_ms=latency_ms,
+                attempts=attempts,
+                ok=False,
+                error=str(err),
+            )
+
+            raise

@@ -24,6 +24,8 @@ Things to think about: should you keep one connection open or open one per call?
 if two processes write at the same time? Write your answer in LEARNINGS.md.
 """
 
+import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +33,24 @@ from typing import Any
 class CallLog:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
-        raise NotImplementedError("Day 1: create the database and table")
+
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(self.path)
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS llm_calls (
+                id INTEGER PRIMARY KEY,
+                ts REAL NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                latency_ms REAL NOT NULL,
+                attempts INTEGER NOT NULL,
+                ok INTEGER NOT NULL,
+                error TEXT
+            )
+        """)
+        self.connection.commit()
 
     def record(
         self,
@@ -45,7 +64,39 @@ class CallLog:
         ok: bool,
         error: str | None = None,
     ) -> None:
-        raise NotImplementedError("Day 1: insert one row")
+        self.connection.execute(
+            """
+            INSERT INTO llm_calls (
+                ts, provider, model, input_tokens, output_tokens, latency_ms, attempts, ok, error
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+            (
+                time.time(),
+                provider,
+                model,
+                input_tokens,
+                output_tokens,
+                latency_ms,
+                attempts,
+                int(ok),
+                error,
+            ),
+        )
+        self.connection.commit()
 
     def recent(self, limit: int = 20) -> list[dict[str, Any]]:
-        raise NotImplementedError("Day 1: return the newest rows first")
+        self.connection.row_factory = sqlite3.Row
+
+        cursor = self.connection.execute(
+            """
+            SELECT * FROM llm_calls ORDER BY ts DESC LIMIT ?
+        """,
+            (limit,),
+        )
+
+        rows = [dict(row) for row in cursor]
+
+        for row in rows:
+            row["ok"] = bool(row["ok"])
+
+        return rows

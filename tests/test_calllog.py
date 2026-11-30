@@ -1,10 +1,6 @@
 """The specification for CallLog. Remove the skip line below when you start on it."""
 
-import pytest
-
 from forge.llm.calllog import CallLog
-
-pytestmark = pytest.mark.skip(reason="Day 1 exercise: delete this line once you start CallLog")
 
 
 def record(log: CallLog, **overrides) -> None:
