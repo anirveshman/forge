@@ -61,3 +61,29 @@ Ran five identical prompts against three local models and two cloud providers. T
 - Gemini Flash: Further evaluation required due to observed API failures.
 
 These are initial hypotheses based on a small benchmark, not final production decisions.
+
+## Follow-ups after the Day 1 review (2026-12-06)
+
+### Gemini's 503s: overload, not quota
+
+Google's API signals quota with **HTTP 429** (`RESOURCE_EXHAUSTED`). **HTTP 503**
+(`UNAVAILABLE`, "the model is overloaded") means Google's servers were busy, so these failures
+were capacity problems on their side, not our limits running out. Two consequences for the
+Day 11 router:
+- A 503 is worth a retry later or a switch to another provider; a 429 quota error is not worth
+  retrying until the quota resets, so the router should mark that provider unavailable.
+- The call log now keeps the provider's own message in the error column (it used to say only
+  "Request failed after 4 attempts"), so this question can be answered from the log next time.
+
+### One connection or one per call? Two processes writing at once?
+
+`CallLog` used to hold one long-lived SQLite connection. That is efficient, but a `sqlite3`
+connection refuses to be used from any thread other than the one that created it, and Day 9
+runs agents in parallel. It now opens a short-lived connection per operation, which costs far
+less than a millisecond next to a model call of several seconds.
+
+Two processes writing at once is safe: SQLite locks the whole file for each write, so writes
+are serialised rather than interleaved. The second writer waits for the lock (up to the
+connection's 10 s `timeout`) instead of failing with "database is locked". That is fine for a
+few writes per second. When many processes write constantly, the answer is a client-server
+database such as Postgres, which Forge adopts from Day 15.
