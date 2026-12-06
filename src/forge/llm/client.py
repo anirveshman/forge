@@ -83,12 +83,25 @@ class LLMClient:
         self.settings = settings or get_settings()
         self.providers = get_providers(self.settings)
 
+        # Only close the HTTP client in close() if we created it; a caller's client is theirs.
+        self._owns_http_client = http_client is None
         self.http_client = http_client or httpx.Client()
         self.sleep = sleep
 
         self.call_log = call_log or CallLog(self.settings.llm_log_path)
 
         self._clients: dict[str, OpenAI] = {}
+
+    def close(self) -> None:
+        """Release pooled HTTP connections. Safe to call more than once."""
+        if self._owns_http_client:
+            self.http_client.close()
+
+    def __enter__(self) -> "LLMClient":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
     def _get_client(self, provider_name: str) -> OpenAI:
         provider = self.providers.get(provider_name)
@@ -158,8 +171,10 @@ class LLMClient:
                     APIConnectionError,
                 ) as err:
                     if attempt > self.settings.llm_max_retries:
+                        # Keep the root cause in the message: the call log stores str(err),
+                        # and "503 overloaded" is what you need when debugging from logs.
                         raise LLMRetryExhaustedError(
-                            f"Request failed after {attempt} attempts"
+                            f"Request failed after {attempt} attempts: {type(err).__name__}: {err}"
                         ) from err
 
                     base_delay = self.settings.llm_backoff_base_s * (2 ** (attempt - 1))
@@ -174,8 +189,10 @@ class LLMClient:
 
             latency_ms = (time.perf_counter() - start) * 1000
 
-            input_tokens = response.usage.prompt_tokens
-            output_tokens = response.usage.completion_tokens
+            # Some providers (and some free OpenRouter models) omit `usage` entirely.
+            usage = response.usage
+            input_tokens = (usage.prompt_tokens or 0) if usage else 0
+            output_tokens = (usage.completion_tokens or 0) if usage else 0
 
             completion = Completion(
                 text=response.choices[0].message.content or "",

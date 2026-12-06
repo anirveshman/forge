@@ -171,3 +171,38 @@ def test_logs_successful_and_failed_calls(settings):
     assert succeeded["model"] == "qwen2.5:3b"
     assert failed["ok"] is False
     assert failed["error"]
+
+
+# --- 5. Day 1 follow-ups -----------------------------------------------------------------------
+
+
+def test_missing_usage_counts_as_zero_tokens(settings):
+    """Some providers omit `usage`; that must not turn a good reply into an error."""
+    body = chat_response("hi")
+    del body["usage"]
+    net = FakeNetwork([httpx.Response(200, json=body)])
+    result = make_client(settings, net).complete(MESSAGES, "ollama/qwen2.5:3b")
+    assert result.text == "hi"
+    assert (result.input_tokens, result.output_tokens) == (0, 0)
+
+
+def test_exhausted_error_keeps_the_root_cause(settings):
+    net = FakeNetwork([httpx.Response(503, json={"error": {"message": "model overloaded"}})] * 4)
+    with pytest.raises(LLMRetryExhaustedError) as exc:
+        make_client(settings, net).complete(MESSAGES, "ollama/qwen2.5:3b")
+    assert "model overloaded" in str(exc.value)
+    (row,) = CallLog(settings.llm_log_path).recent(limit=1)
+    assert "model overloaded" in row["error"]
+
+
+def test_context_manager_closes_its_own_http_client(settings):
+    with LLMClient(settings) as client:
+        http = client.http_client
+    assert http.is_closed
+
+
+def test_close_leaves_a_callers_http_client_open(settings):
+    net = FakeNetwork([])
+    http = net.client()
+    LLMClient(settings, http_client=http).close()
+    assert not http.is_closed
