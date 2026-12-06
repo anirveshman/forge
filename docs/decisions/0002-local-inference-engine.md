@@ -45,8 +45,8 @@ working local inference in minutes and plugs into `LLMClient` like any cloud pro
 ## Consequences
 
 - No per-request API costs for local inference, and private data never leaves the laptop.
-- Inference speed and model size depend on local hardware: the Day 1 benchmark measured about end-to-end
-  30 tok/s for Qwen 2.5 1.5B and 8 tok/s for the 7B coder.
+- Inference speed and model size depend on local hardware: the Day 1 benchmark measured an end-to-end
+  throughput of about 30 tok/s for Qwen 2.5 1.5B and 8 tok/s for the 7B coder.
 - Switching engines later is cheap, because llama.cpp server and LM Studio expose the same API.
 - Revisit if speed becomes the bottleneck: llama.cpp with the Vulkan backend may use the iGPU
   better (measure with `llama-bench` before switching).
