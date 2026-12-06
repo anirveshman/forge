@@ -11,3 +11,5 @@ Copy `0000-template.md` to start a new one.
 | [0001](0001-development-environment.md) | Develop in WSL2 with Ubuntu | Accepted |
 | [0002](0002-local-inference-engine.md) | Ollama as the local inference engine | Accepted |
 | [0003](0003-llm-client-layer.md) | OpenAI SDK wrapped in our own LLMClient | Accepted |
+| 0004 | How Forge gets structured output from models | Proposed (Anirvesh to write, Day 2) |
+| 0005 | Triage model and sampling settings | Proposed (Anirvesh to write, Day 2) |
